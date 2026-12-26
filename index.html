@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Custom Geographic Map</title>
+
+<link rel="stylesheet"
+href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+html, body, #map {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.woodland-texture {
+    fill: url(#woodland-tree-pattern) !important;
+    fill-opacity: 0.4 !important;
+    stroke: none !important;
+    pointer-events: none;
+}
+
+.map-error {
+    position: absolute;
+    z-index: 1000;
+    top: 12px;
+    left: 55px;
+    background: white;
+    color: #8b2020;
+    padding: 10px;
+    border-radius: 5px;
+    font: 14px Arial, sans-serif;
+}
+</style>
+</head>
+
+<body>
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+
+// ==========================================
+// MAP
+// ==========================================
+
+const map = L.map('map').setView(
+    [-36.8485, 174.7633], 12
+);
+
+L.tileLayer(
+    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19
+    }
+).addTo(map);
+
+
+// ==========================================
+// RENDERING ORDER
+// ==========================================
+
+const paneDefinitions = [
+    ['construction', 401],
+    ['grass', 402],
+    ['woodland', 403],
+    ['woodlandTexture', 404],
+    ['platforms', 405],
+    ['tunnels', 406],
+    ['ways', 407],
+    ['bridges', 408],
+    ['points', 409]
+];
+
+paneDefinitions.forEach(([name, order]) => {
+    const pane = map.createPane(name);
+    pane.style.zIndex = order;
+    pane.style.pointerEvents = 'none';
+});
+
+
+// ==========================================
+// HELPERS
+// ==========================================
+
+function tagsOf(feature) {
+    const p = feature.properties || {};
+    return p.tags || p;
+}
+
+function isArea(feature) {
+    return feature.geometry &&
+        ['Polygon', 'MultiPolygon'].includes(
+            feature.geometry.type
+        );
+}
+
+function isLine(feature) {
+    return feature.geometry &&
+        ['LineString', 'MultiLineString'].includes(
+            feature.geometry.type
+        );
+}
+
+function isWood(feature) {
+    const t = tagsOf(feature);
+
+    return t.natural === 'wood' ||
+           t.landuse === 'forest';
+}
+
+function isGrass(feature) {
+    const t = tagsOf(feature);
+
+    return t.landuse === 'grass' ||
+           t.landuse === 'meadow' ||
+           t.natural === 'grassland' ||
+           t.landuse === 'village_green';
+}
+
+function isConstruction(feature) {
+    return tagsOf(feature).landuse === 'construction';
+}
+
+function isPlatform(feature) {
+    const t = tagsOf(feature);
+
+    return t.public_transport === 'platform' ||
+           t.railway === 'platform';
+}
+
+function isBridge(feature) {
+    const v = tagsOf(feature).bridge;
+    return v && v !== 'no' && v !== 'false';
+}
+
+function isTunnel(feature) {
+    const v = tagsOf(feature).tunnel;
+    return v && v !== 'no' && v !== 'false';
+}
+
+function isTransportWay(feature) {
+    const t = tagsOf(feature);
+
+    return isLine(feature) && (
+        ['rail', 'light_rail', 'tram'].includes(t.railway) ||
+        ['bus_guideway', 'busway', 'footway',
+         'cycleway', 'path', 'pedestrian',
+         'unclassified', 'steps'].includes(t.highway)
+    );
+}
+
+
+// ==========================================
+// ZOOM-DEPENDENT LINE STYLES
+// ==========================================
+
+function getWayStyle(feature) {
+
+    const t = tagsOf(feature);
+
+    let style = {
+        color: '#888888',
+        weight: 2,
+        opacity: 1,
+        interactive: false,
+        lineCap: 'round',
+        lineJoin: 'round'
+    };
+
+    // Normal railway
+    if (t.railway === 'rail') {
+        style.color = '#666666';
+        style.weight = 5;
+    }
+
+    // Light rail
+    else if (t.railway === 'light_rail') {
+        style.color = '#666666';
+        style.weight = 2;
+    }
+
+    // Tram
+    else if (t.railway === 'tram') {
+        style.color = '#6e6e6e';
+        style.weight = 1.5;
+    }
+
+    // Busway
+    else if (
+        t.highway === 'bus_guideway' ||
+        t.highway === 'busway'
+    ) {
+        style.color = '#6699ff';
+        style.weight = 5;
+    }
+
+    // Footway / sidewalk
+    else if (t.highway === 'footway') {
+        style.color = 'salmon';
+        style.weight = 2.5;
+    }
+
+    // Cycleway
+    else if (t.highway === 'cycleway') {
+        style.color = 'blue';
+        style.weight = 2.5;
+    }
+
+    // Shared path
+    else if (t.highway === 'path') {
+        style.color = '#999999';
+        style.weight = 2;
+    }
+
+    // Pedestrian way
+    else if (t.highway === 'pedestrian') {
+        style.color = '#dddde8';
+        style.weight = 5;
+    }
+
+    // Unclassified road
+    else if (t.highway === 'unclassified') {
+        style.color = '#ffffff';
+        style.weight = 9;
+    }
+
+    // Steps
+    else if (t.highway === 'steps') {
+        style.color = 'salmon';
+        style.weight = 3;
+        style.dashArray = '2, 3';
+        style.lineCap = 'butt';
+    }
+
+    // Tunnels
+    if (isTunnel(feature)) {
+        style.opacity = 0.75;
+        style.dashArray = '6, 4';
+    }
+
+    return style;
+}
+
+
+
+// ==========================================
+// CREATE GEOJSON LAYER
+// ==========================================
+
+function createLayer(data, pane, filter, style) {
+
+    return L.geoJSON(data, {
+        pane: pane,
+        filter: filter,
+        interactive: false,
+        style: style
+    }).addTo(map);
+}
+
+
+// ==========================================
+// WOODLAND TREE PATTERN
+// ==========================================
+
+const textureRenderer = L.svg({
+    pane: 'woodlandTexture',
+    padding: 0.5
+});
+
+let textureLayer;
+
+function installTreePattern() {
+
+    const svg = textureRenderer._container;
+
+    if (!svg) return;
+
+    if (svg.querySelector('#woodland-tree-pattern')) {
+        return;
+    }
+
+    const ns = 'http://www.w3.org/2000/svg';
+
+    let defs = svg.querySelector('defs');
+
+    if (!defs) {
+        defs = document.createElementNS(ns, 'defs');
+        svg.insertBefore(defs, svg.firstChild);
+    }
+
+    const pattern = document.createElementNS(
+        ns, 'pattern'
+    );
+
+    pattern.setAttribute('id', 'woodland-tree-pattern');
+    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
+    pattern.setAttribute('width', '256');
+    pattern.setAttribute('height', '256');
+
+    const image = document.createElementNS(
+        ns, 'image'
+    );
+
+    image.setAttribute(
+        'href',
+        'symbols/leaftype_unknown.svg'
+    );
+
+    image.setAttribute('width', '256');
+    image.setAttribute('height', '256');
+
+    pattern.appendChild(image);
+    defs.appendChild(pattern);
+}
+
+function updateTreeVisibility() {
+
+    if (!textureLayer) return;
+
+    if (map.getZoom() >= 13) {
+
+        if (!map.hasLayer(textureLayer)) {
+            map.addLayer(textureLayer);
+        }
+
+        installTreePattern();
+
+    } else if (map.hasLayer(textureLayer)) {
+        map.removeLayer(textureLayer);
+    }
+}
+
+
+// ==========================================
+// RAILWAY SLEEPERS
+// ==========================================
+
+function addRailwaySleepers(data, pane, filter) {
+
+    return createLayer(
+        data,
+        pane,
+        filter,
+        function(feature) {
+
+            return {
+                color: '#ffffff',
+                weight: 2,
+                opacity: 1,
+                dashArray: '3, 12',
+                interactive: false
+            };
+        }
+    );
+}
+
+
+// ==========================================
+// LOAD GEOJSON
+// ==========================================
+
+fetch('data/overlay.geojson')
+
+.then(response => {
+
+    if (!response.ok) {
+        throw new Error(
+            'Could not load GeoJSON: HTTP ' +
+            response.status
+        );
+    }
+
+    return response.json();
+})
+
+.then(data => {
+
+    const allLayers = [];
+
+    // --------------------------------------
+    // CONSTRUCTION
+    // --------------------------------------
+
+    allLayers.push(createLayer(
+        data,
+        'construction',
+        f => isArea(f) && isConstruction(f),
+        {
+            stroke: false,
+            fillColor: '#f1efe9',
+            fillOpacity: 1
+        }
+    ));
+
+
+    // --------------------------------------
+    // GRASS
+    // --------------------------------------
+
+    allLayers.push(createLayer(
+        data,
+        'grass',
+        f => isArea(f) && isGrass(f),
+        {
+            stroke: false,
+            fillColor: '#cdebb0',
+            fillOpacity: 1
+        }
+    ));
+
+
+    // --------------------------------------
+    // WOODLAND
+    // --------------------------------------
+
+    allLayers.push(createLayer(
+        data,
+        'woodland',
+        f => isArea(f) && isWood(f),
+        {
+            stroke: false,
+            fillColor: '#add19e',
+            fillOpacity: 1
+        }
+    ));
+
+
+    // --------------------------------------
+    // WOODLAND TREE SYMBOLS
+    // --------------------------------------
+
+    textureLayer = L.geoJSON(data, {
+
+        filter: f => isArea(f) && isWood(f),
+
+        renderer: textureRenderer,
+
+        pane: 'woodlandTexture',
+
+        interactive: false,
+
+        style: {
+            className: 'woodland-texture',
+            stroke: false,
+            fill: true,
+            fillOpacity: 0.4
+        }
+    });
+
+    updateTreeVisibility();
+
+
+    // --------------------------------------
+    // PUBLIC TRANSPORT PLATFORMS
+    // --------------------------------------
+
+    allLayers.push(createLayer(
+        data,
+        'platforms',
+        f => isArea(f) && isPlatform(f),
+        {
+            color: '#bbbbbb',
+            weight: 1,
+            fillColor: '#dddddd',
+            fillOpacity: 1
+        }
+    ));
+
+
+    // --------------------------------------
+    // TUNNELS
+    // --------------------------------------
+
+    const tunnels = createLayer(
+        data,
+        'tunnels',
+        f => isTransportWay(f) && isTunnel(f),
+        getWayStyle
+    );
+
+    allLayers.push(tunnels);
+
+
+    // --------------------------------------
+    // NORMAL WAYS
+    // --------------------------------------
+
+    const ways = createLayer(
+        data,
+        'ways',
+        f => isTransportWay(f) &&
+             !isBridge(f) &&
+             !isTunnel(f),
+        getWayStyle
+    );
+
+    allLayers.push(ways);
+
+
+    // --------------------------------------
+    // RAILWAY SLEEPERS
+    // --------------------------------------
+
+    const railwaySleepers = addRailwaySleepers(
+        data,
+        'ways',
+        f => isLine(f) &&
+             tagsOf(f).railway === 'rail' &&
+             !isBridge(f) &&
+             !isTunnel(f)
+    );
+
+    allLayers.push(railwaySleepers);
+
+
+    // --------------------------------------
+    // BRIDGE CASING
+    // --------------------------------------
+
+    const bridgeCasing = createLayer(
+        data,
+        'bridges',
+        f => isTransportWay(f) && isBridge(f),
+        function(feature) {
+
+            const base = getWayStyle(feature);
+
+            return {
+                color: '#333333',
+                weight: base.weight + 2,
+                opacity: 1,
+                interactive: false
+            };
+        }
+    );
+
+    allLayers.push(bridgeCasing);
+
+
+    // --------------------------------------
+    // BRIDGE SURFACE
+    // --------------------------------------
+
+    const bridgeSurface = createLayer(
+        data,
+        'bridges',
+        f => isTransportWay(f) && isBridge(f),
+        getWayStyle
+    );
+
+    allLayers.push(bridgeSurface);
+
+
+    // --------------------------------------
+    // BRIDGE RAILWAY SLEEPERS
+    // --------------------------------------
+
+    const bridgeSleepers = addRailwaySleepers(
+        data,
+        'bridges',
+        f => isLine(f) &&
+             tagsOf(f).railway === 'rail' &&
+             isBridge(f)
+    );
+
+    allLayers.push(bridgeSleepers);
+
+
+    // --------------------------------------
+    // OTHER FEATURES
+    // --------------------------------------
+
+    const otherFeatures = L.geoJSON(data, {
+
+        pane: 'points',
+
+        interactive: false,
+
+        filter: function(feature) {
+
+            if (isArea(feature)) {
+                return !(
+                    isConstruction(feature) ||
+                    isGrass(feature) ||
+                    isWood(feature) ||
+                    isPlatform(feature)
+                );
+            }
+
+            if (isTransportWay(feature)) {
+                return false;
+            }
+
+            return true;
+        },
+
+        style: {
+            color: '#ff3333',
+            weight: 3,
+            fillColor: '#ff3333',
+            fillOpacity: 0.25
+        },
+
+        pointToLayer: function(feature, latlng) {
+
+            return L.circleMarker(latlng, {
+                radius: 5,
+                color: '#ff3333',
+                fillColor: '#ff3333',
+                fillOpacity: 1,
+                interactive: false
+            });
+        }
+
+    }).addTo(map);
+
+    allLayers.push(otherFeatures);
+
+
+    // --------------------------------------
+    // ZOOM UPDATES
+    // --------------------------------------
+
+map.on('zoomend', function() {
+    updateTreeVisibility();
+});
+
+
+    // --------------------------------------
+    // FIT MAP TO DATA
+    // --------------------------------------
+
+    const bounds = L.geoJSON(data).getBounds();
+
+    if (bounds.isValid()) {
+
+        map.fitBounds(bounds, {
+            padding: [30, 30],
+            maxZoom: 16
+        });
+    }
+
+})
+
+.catch(error => {
+
+    console.error(error);
+
+    const notice = document.createElement('div');
+
+    notice.className = 'map-error';
+
+    notice.textContent = error.message;
+
+    document.body.appendChild(notice);
+});
+
+</script>
+</body>
+</html>

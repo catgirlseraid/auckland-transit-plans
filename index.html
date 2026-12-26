@@ -3,11 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
 <title>Custom Geographic Map</title>
 
-<link rel="stylesheet"
-href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 
 <style>
 html, body, #map {
@@ -28,16 +26,19 @@ html, body, #map {
     z-index: 1000;
     top: 12px;
     left: 55px;
+    max-width: 320px;
+    padding: 10px;
     background: white;
     color: #8b2020;
-    padding: 10px;
     border-radius: 5px;
     font: 14px Arial, sans-serif;
+    box-shadow: 0 1px 6px #777;
 }
 </style>
 </head>
 
 <body>
+
 <div id="map"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -45,200 +46,175 @@ html, body, #map {
 <script>
 
 // ==========================================
+// SETTINGS
+// ==========================================
+
+const DETAIL_MIN_ZOOM = 16;   // roads, paths, steps, trams, platforms, etc.
+const SLEEPER_MIN_ZOOM = 15;
+const TEXTURE_MIN_ZOOM = 13;
+const ROAD_WIDTH = 9;         // roads only show when zoomed right in
+
+const RAIL_TYPES = ['rail', 'light_rail'];
+const ROAD_TYPES = ['unclassified', 'bus_guideway', 'busway'];
+const WAY_TYPES = [
+    ...ROAD_TYPES,
+    'footway',
+    'cycleway',
+    'path',
+    'pedestrian',
+    'steps'
+];
+const GRASS_TYPES = ['grass', 'meadow', 'village_green'];
+
+
+// ==========================================
 // MAP
 // ==========================================
 
-const map = L.map('map').setView(
-    [-36.8485, 174.7633], 12
-);
+const map = L.map('map', { preferCanvas: true })
+    .setView([-36.8485, 174.7633], 12);
 
-L.tileLayer(
-    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    {
-        attribution: '&copy; OpenStreetMap contributors',
-        maxZoom: 19
-    }
-).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors',
+    maxZoom: 19
+}).addTo(map);
 
 
 // ==========================================
-// RENDERING ORDER
+// RENDERING PANES (listed bottom to top)
 // ==========================================
 
-const paneDefinitions = [
-    ['construction', 401],
-    ['grass', 402],
-    ['woodland', 403],
-    ['woodlandTexture', 404],
-    ['platforms', 405],
-    ['tunnels', 406],
-    ['ways', 407],
-    ['bridges', 408],
-    ['points', 409]
+const paneNames = [
+    'construction',
+    'grass',
+    'woodland',
+    'woodlandTexture',
+    'platforms',
+    'tunnels',
+    'railTunnels',
+    'ways',
+    'rail',
+    'bridges',
+    'railBridges',
+    'points'
 ];
 
-paneDefinitions.forEach(([name, order]) => {
+const renderers = {};
+
+paneNames.forEach((name, index) => {
     const pane = map.createPane(name);
-    pane.style.zIndex = order;
+    pane.style.zIndex = 401 + index;
     pane.style.pointerEvents = 'none';
+
+    // The tree pattern needs SVG; everything else uses canvas
+    const createRenderer = name === 'woodlandTexture' ? L.svg : L.canvas;
+    renderers[name] = createRenderer({ pane: name, padding: 0.5 });
 });
 
 
 // ==========================================
-// HELPERS
+// FEATURE TESTS
 // ==========================================
 
 function tagsOf(feature) {
-    const p = feature.properties || {};
-    return p.tags || p;
+    const properties = feature.properties || {};
+    return properties.tags || properties;
 }
 
 function isArea(feature) {
-    return feature.geometry &&
-        ['Polygon', 'MultiPolygon'].includes(
-            feature.geometry.type
-        );
+    return ['Polygon', 'MultiPolygon'].includes(feature.geometry?.type);
 }
 
 function isLine(feature) {
-    return feature.geometry &&
-        ['LineString', 'MultiLineString'].includes(
-            feature.geometry.type
-        );
+    return ['LineString', 'MultiLineString'].includes(feature.geometry?.type);
 }
+
+function hasFlag(feature, key) {
+    const value = tagsOf(feature)[key];
+    return Boolean(value) && value !== 'no' && value !== 'false';
+}
+
+const isBridge = feature => hasFlag(feature, 'bridge');
+const isTunnel = feature => hasFlag(feature, 'tunnel');
+const isGround = feature => !isBridge(feature) && !isTunnel(feature);
+
+const isConstruction = f => tagsOf(f).landuse === 'construction';
+const isBrownfield = f => tagsOf(f).landuse === 'brownfield';
 
 function isWood(feature) {
     const t = tagsOf(feature);
-
-    return t.natural === 'wood' ||
-           t.landuse === 'forest';
+    return t.natural === 'wood' || t.landuse === 'forest';
 }
 
 function isGrass(feature) {
     const t = tagsOf(feature);
-
-    return t.landuse === 'grass' ||
-           t.landuse === 'meadow' ||
-           t.natural === 'grassland' ||
-           t.landuse === 'village_green';
-}
-
-function isConstruction(feature) {
-    return tagsOf(feature).landuse === 'construction';
+    return GRASS_TYPES.includes(t.landuse) || t.natural === 'grassland';
 }
 
 function isPlatform(feature) {
     const t = tagsOf(feature);
-
-    return t.public_transport === 'platform' ||
-           t.railway === 'platform';
+    return t.public_transport === 'platform' || t.railway === 'platform';
 }
 
-function isBridge(feature) {
-    const v = tagsOf(feature).bridge;
-    return v && v !== 'no' && v !== 'false';
+// Rail and light rail are shown at every zoom level
+function isRail(feature) {
+    return isLine(feature) && RAIL_TYPES.includes(tagsOf(feature).railway);
 }
 
-function isTunnel(feature) {
-    const v = tagsOf(feature).tunnel;
-    return v && v !== 'no' && v !== 'false';
-}
-
-function isTransportWay(feature) {
+// Every other transport line is "detail"
+function isOtherWay(feature) {
     const t = tagsOf(feature);
-
-    return isLine(feature) && (
-        ['rail', 'light_rail', 'tram'].includes(t.railway) ||
-        ['bus_guideway', 'busway', 'footway',
-         'cycleway', 'path', 'pedestrian',
-         'unclassified', 'steps'].includes(t.highway)
-    );
+    return isLine(feature) && !isRail(feature) &&
+        (t.railway === 'tram' || WAY_TYPES.includes(t.highway));
 }
 
 
 // ==========================================
-// ZOOM-DEPENDENT LINE STYLES
+// STYLES
 // ==========================================
+
+function getRailWidth() {
+    const zoom = map.getZoom();
+
+    if (zoom >= 15) return 5;
+    if (zoom >= 13) return 2.5;
+    return 1.5;
+}
+
+const WAY_STYLES = {
+    bus_guideway: { color: '#6699ff', weight: ROAD_WIDTH },
+    busway:       { color: '#6699ff', weight: ROAD_WIDTH },
+    footway:      { color: 'salmon', weight: 2.5 },
+    cycleway:     { color: 'blue', weight: 2.5 },
+    path:         { color: '#999999', weight: 2 },
+    pedestrian:   { color: '#dddde8', weight: 5 },
+    unclassified: { color: '#ffffff', weight: ROAD_WIDTH },
+    steps:        { color: 'salmon', weight: 3, dashArray: '2, 3', lineCap: 'butt' }
+};
 
 function getWayStyle(feature) {
-
     const t = tagsOf(feature);
+    let typeStyle;
 
-    let style = {
+    if (t.railway === 'rail') {
+        typeStyle = { color: '#666666', weight: getRailWidth() };
+    } else if (t.railway === 'light_rail') {
+        typeStyle = { color: '#666666', weight: 2 };
+    } else if (t.railway === 'tram') {
+        typeStyle = { color: '#6e6e6e', weight: 1.5 };
+    } else {
+        typeStyle = WAY_STYLES[t.highway];
+    }
+
+    const style = {
         color: '#888888',
         weight: 2,
         opacity: 1,
-        interactive: false,
         lineCap: 'round',
-        lineJoin: 'round'
+        lineJoin: 'round',
+        ...typeStyle
     };
 
-    // Normal railway
-    if (t.railway === 'rail') {
-        style.color = '#666666';
-        style.weight = 5;
-    }
-
-    // Light rail
-    else if (t.railway === 'light_rail') {
-        style.color = '#666666';
-        style.weight = 2;
-    }
-
-    // Tram
-    else if (t.railway === 'tram') {
-        style.color = '#6e6e6e';
-        style.weight = 1.5;
-    }
-
-    // Busway
-    else if (
-        t.highway === 'bus_guideway' ||
-        t.highway === 'busway'
-    ) {
-        style.color = '#6699ff';
-        style.weight = 5;
-    }
-
-    // Footway / sidewalk
-    else if (t.highway === 'footway') {
-        style.color = 'salmon';
-        style.weight = 2.5;
-    }
-
-    // Cycleway
-    else if (t.highway === 'cycleway') {
-        style.color = 'blue';
-        style.weight = 2.5;
-    }
-
-    // Shared path
-    else if (t.highway === 'path') {
-        style.color = '#999999';
-        style.weight = 2;
-    }
-
-    // Pedestrian way
-    else if (t.highway === 'pedestrian') {
-        style.color = '#dddde8';
-        style.weight = 5;
-    }
-
-    // Unclassified road
-    else if (t.highway === 'unclassified') {
-        style.color = '#ffffff';
-        style.weight = 9;
-    }
-
-    // Steps
-    else if (t.highway === 'steps') {
-        style.color = 'salmon';
-        style.weight = 3;
-        style.dashArray = '2, 3';
-        style.lineCap = 'butt';
-    }
-
-    // Tunnels
     if (isTunnel(feature)) {
         style.opacity = 0.75;
         style.dashArray = '6, 4';
@@ -247,117 +223,192 @@ function getWayStyle(feature) {
     return style;
 }
 
+function getBridgeCasingStyle(feature) {
+    return {
+        color: '#333333',
+        weight: getWayStyle(feature).weight + 2,
+        opacity: 1
+    };
+}
+
+const SLEEPER_STYLE = {
+    color: '#ffffff',
+    weight: 2,
+    opacity: 1,
+    dashArray: '3, 12'
+};
 
 
 // ==========================================
-// CREATE GEOJSON LAYER
+// LAYERS
 // ==========================================
 
 function createLayer(data, pane, filter, style) {
-
     return L.geoJSON(data, {
-        pane: pane,
-        filter: filter,
+        pane,
+        renderer: renderers[pane],
+        filter,
+        style,
         interactive: false,
-        style: style
-    }).addTo(map);
+        pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
+            pane,
+            renderer: renderers[pane],
+            radius: 5,
+            fillOpacity: 1,
+            interactive: false
+        })
+    });
+}
+
+function setVisible(layer, visible) {
+    if (visible) {
+        layer.addTo(map);
+    } else {
+        layer.remove();
+    }
+}
+
+function buildLayers(data) {
+
+    const layer = (pane, filter, style) =>
+        createLayer(data, pane, filter, style);
+
+    const area = (pane, test, style) =>
+        layer(pane, f => isArea(f) && test(f), style);
+
+    const fill = color => ({ stroke: false, fillColor: color, fillOpacity: 1 });
+
+    // Background: always visible
+    area('construction', isConstruction, fill('#f1efe9')).addTo(map);
+    area('construction', isBrownfield, fill('#c7c7b4')).addTo(map);
+    area('grass', isGrass, fill('#cdebb0')).addTo(map);
+    area('woodland', isWood, fill('#add19e')).addTo(map);
+
+    // Rail and light rail: always visible
+    const rail = [
+        layer('railTunnels', f => isRail(f) && isTunnel(f), getWayStyle),
+        layer('rail', f => isRail(f) && !isBridge(f) && !isTunnel(f), getWayStyle),
+        layer('railBridges', f => isRail(f) && isBridge(f), getWayStyle)
+    ];
+    const railBridgeCasing =
+        layer('railBridges', f => isRail(f) && isBridge(f), getBridgeCasingStyle);
+
+    // Casing is added first so it sits underneath the bridge surface
+    railBridgeCasing.addTo(map);
+    rail.forEach(l => l.addTo(map));
+
+    const sleepers = [
+        layer('rail',
+            f => isRail(f) && tagsOf(f).railway === 'rail' && isGround(f),
+            SLEEPER_STYLE),
+        layer('railBridges',
+            f => isRail(f) && tagsOf(f).railway === 'rail' && isBridge(f),
+            SLEEPER_STYLE)
+    ];
+
+    // Detail: only from DETAIL_MIN_ZOOM. Order here is the drawing order.
+    const detail = L.layerGroup([
+        area('platforms', isPlatform, {
+            color: '#bbbbbb',
+            weight: 1,
+            fillColor: '#dddddd',
+            fillOpacity: 1
+        }),
+
+        layer('tunnels', f => isOtherWay(f) && isTunnel(f), getWayStyle),
+
+        // Road and busway casing
+        layer('ways',
+            f => isOtherWay(f) && isGround(f) &&
+                 ROAD_TYPES.includes(tagsOf(f).highway),
+            { color: '#bbbbbb', weight: ROAD_WIDTH + 2, opacity: 1 }),
+
+        // Grey base under steps
+        layer('ways',
+            f => isOtherWay(f) && isGround(f) && tagsOf(f).highway === 'steps',
+            { color: '#bbbbbb', weight: 3, opacity: 1 }),
+
+        layer('ways', f => isOtherWay(f) && isGround(f), getWayStyle),
+
+        layer('bridges', f => isOtherWay(f) && isBridge(f), getBridgeCasingStyle),
+        layer('bridges', f => isOtherWay(f) && isBridge(f), getWayStyle),
+
+        // Anything not handled above (shown in red)
+        layer('points',
+            f => isArea(f)
+                ? !(isConstruction(f) || isBrownfield(f) || isGrass(f) ||
+                    isWood(f) || isPlatform(f))
+                : !isRail(f) && !isOtherWay(f),
+            {
+                color: '#ff3333',
+                weight: 3,
+                fillColor: '#ff3333',
+                fillOpacity: 0.25
+            })
+    ]);
+
+    const treeTexture = area('woodlandTexture', isWood, {
+        className: 'woodland-texture'
+    });
+
+    return { rail, railBridgeCasing, sleepers, detail, treeTexture };
 }
 
 
 // ==========================================
-// WOODLAND TREE PATTERN
+// WOODLAND SVG PATTERN
 // ==========================================
-
-const textureRenderer = L.svg({
-    pane: 'woodlandTexture',
-    padding: 0.5
-});
-
-let textureLayer;
 
 function installTreePattern() {
+    const svg = renderers.woodlandTexture._container;
 
-    const svg = textureRenderer._container;
+    if (!svg || svg.querySelector('#woodland-tree-pattern')) return;
 
-    if (!svg) return;
+    const createSvg = (tag, attributes) => {
+        const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
 
-    if (svg.querySelector('#woodland-tree-pattern')) {
-        return;
-    }
+        Object.entries(attributes).forEach(([key, value]) =>
+            element.setAttribute(key, value));
 
-    const ns = 'http://www.w3.org/2000/svg';
+        return element;
+    };
 
-    let defs = svg.querySelector('defs');
+    const defs = createSvg('defs', {});
+    const pattern = createSvg('pattern', {
+        id: 'woodland-tree-pattern',
+        patternUnits: 'userSpaceOnUse',
+        width: 256,
+        height: 256
+    });
 
-    if (!defs) {
-        defs = document.createElementNS(ns, 'defs');
-        svg.insertBefore(defs, svg.firstChild);
-    }
+    pattern.appendChild(createSvg('image', {
+        href: 'symbols/leaftype_unknown.svg',
+        width: 256,
+        height: 256
+    }));
 
-    const pattern = document.createElementNS(
-        ns, 'pattern'
-    );
-
-    pattern.setAttribute('id', 'woodland-tree-pattern');
-    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-    pattern.setAttribute('width', '256');
-    pattern.setAttribute('height', '256');
-
-    const image = document.createElementNS(
-        ns, 'image'
-    );
-
-    image.setAttribute(
-        'href',
-        'symbols/leaftype_unknown.svg'
-    );
-
-    image.setAttribute('width', '256');
-    image.setAttribute('height', '256');
-
-    pattern.appendChild(image);
     defs.appendChild(pattern);
-}
-
-function updateTreeVisibility() {
-
-    if (!textureLayer) return;
-
-    if (map.getZoom() >= 13) {
-
-        if (!map.hasLayer(textureLayer)) {
-            map.addLayer(textureLayer);
-        }
-
-        installTreePattern();
-
-    } else if (map.hasLayer(textureLayer)) {
-        map.removeLayer(textureLayer);
-    }
+    svg.insertBefore(defs, svg.firstChild);
 }
 
 
 // ==========================================
-// RAILWAY SLEEPERS
+// ZOOM UPDATES
 // ==========================================
 
-function addRailwaySleepers(data, pane, filter) {
+function updateForZoom(layers) {
+    const zoom = map.getZoom();
 
-    return createLayer(
-        data,
-        pane,
-        filter,
-        function(feature) {
+    layers.rail.forEach(layer => layer.setStyle(getWayStyle));
+    layers.railBridgeCasing.setStyle(getBridgeCasingStyle);
 
-            return {
-                color: '#ffffff',
-                weight: 2,
-                opacity: 1,
-                dashArray: '3, 12',
-                interactive: false
-            };
-        }
-    );
+    layers.sleepers.forEach(layer =>
+        setVisible(layer, zoom >= SLEEPER_MIN_ZOOM));
+
+    setVisible(layers.detail, zoom >= DETAIL_MIN_ZOOM);
+
+    setVisible(layers.treeTexture, zoom >= TEXTURE_MIN_ZOOM);
+    installTreePattern();
 }
 
 
@@ -365,301 +416,41 @@ function addRailwaySleepers(data, pane, filter) {
 // LOAD GEOJSON
 // ==========================================
 
-fetch('data/overlay.geojson')
-
-.then(response => {
-
-    if (!response.ok) {
-        throw new Error(
-            'Could not load GeoJSON: HTTP ' +
-            response.status
-        );
-    }
-
-    return response.json();
-})
-
-.then(data => {
-
-    const allLayers = [];
-
-    // --------------------------------------
-    // CONSTRUCTION
-    // --------------------------------------
-
-    allLayers.push(createLayer(
-        data,
-        'construction',
-        f => isArea(f) && isConstruction(f),
-        {
-            stroke: false,
-            fillColor: '#f1efe9',
-            fillOpacity: 1
-        }
-    ));
-
-
-    // --------------------------------------
-    // GRASS
-    // --------------------------------------
-
-    allLayers.push(createLayer(
-        data,
-        'grass',
-        f => isArea(f) && isGrass(f),
-        {
-            stroke: false,
-            fillColor: '#cdebb0',
-            fillOpacity: 1
-        }
-    ));
-
-
-    // --------------------------------------
-    // WOODLAND
-    // --------------------------------------
-
-    allLayers.push(createLayer(
-        data,
-        'woodland',
-        f => isArea(f) && isWood(f),
-        {
-            stroke: false,
-            fillColor: '#add19e',
-            fillOpacity: 1
-        }
-    ));
-
-
-    // --------------------------------------
-    // WOODLAND TREE SYMBOLS
-    // --------------------------------------
-
-    textureLayer = L.geoJSON(data, {
-
-        filter: f => isArea(f) && isWood(f),
-
-        renderer: textureRenderer,
-
-        pane: 'woodlandTexture',
-
-        interactive: false,
-
-        style: {
-            className: 'woodland-texture',
-            stroke: false,
-            fill: true,
-            fillOpacity: 0.4
-        }
-    });
-
-    updateTreeVisibility();
-
-
-    // --------------------------------------
-    // PUBLIC TRANSPORT PLATFORMS
-    // --------------------------------------
-
-    allLayers.push(createLayer(
-        data,
-        'platforms',
-        f => isArea(f) && isPlatform(f),
-        {
-            color: '#bbbbbb',
-            weight: 1,
-            fillColor: '#dddddd',
-            fillOpacity: 1
-        }
-    ));
-
-
-    // --------------------------------------
-    // TUNNELS
-    // --------------------------------------
-
-    const tunnels = createLayer(
-        data,
-        'tunnels',
-        f => isTransportWay(f) && isTunnel(f),
-        getWayStyle
-    );
-
-    allLayers.push(tunnels);
-
-
-    // --------------------------------------
-    // NORMAL WAYS
-    // --------------------------------------
-
-    const ways = createLayer(
-        data,
-        'ways',
-        f => isTransportWay(f) &&
-             !isBridge(f) &&
-             !isTunnel(f),
-        getWayStyle
-    );
-
-    allLayers.push(ways);
-
-
-    // --------------------------------------
-    // RAILWAY SLEEPERS
-    // --------------------------------------
-
-    const railwaySleepers = addRailwaySleepers(
-        data,
-        'ways',
-        f => isLine(f) &&
-             tagsOf(f).railway === 'rail' &&
-             !isBridge(f) &&
-             !isTunnel(f)
-    );
-
-    allLayers.push(railwaySleepers);
-
-
-    // --------------------------------------
-    // BRIDGE CASING
-    // --------------------------------------
-
-    const bridgeCasing = createLayer(
-        data,
-        'bridges',
-        f => isTransportWay(f) && isBridge(f),
-        function(feature) {
-
-            const base = getWayStyle(feature);
-
-            return {
-                color: '#333333',
-                weight: base.weight + 2,
-                opacity: 1,
-                interactive: false
-            };
-        }
-    );
-
-    allLayers.push(bridgeCasing);
-
-
-    // --------------------------------------
-    // BRIDGE SURFACE
-    // --------------------------------------
-
-    const bridgeSurface = createLayer(
-        data,
-        'bridges',
-        f => isTransportWay(f) && isBridge(f),
-        getWayStyle
-    );
-
-    allLayers.push(bridgeSurface);
-
-
-    // --------------------------------------
-    // BRIDGE RAILWAY SLEEPERS
-    // --------------------------------------
-
-    const bridgeSleepers = addRailwaySleepers(
-        data,
-        'bridges',
-        f => isLine(f) &&
-             tagsOf(f).railway === 'rail' &&
-             isBridge(f)
-    );
-
-    allLayers.push(bridgeSleepers);
-
-
-    // --------------------------------------
-    // OTHER FEATURES
-    // --------------------------------------
-
-    const otherFeatures = L.geoJSON(data, {
-
-        pane: 'points',
-
-        interactive: false,
-
-        filter: function(feature) {
-
-            if (isArea(feature)) {
-                return !(
-                    isConstruction(feature) ||
-                    isGrass(feature) ||
-                    isWood(feature) ||
-                    isPlatform(feature)
-                );
-            }
-
-            if (isTransportWay(feature)) {
-                return false;
-            }
-
-            return true;
-        },
-
-        style: {
-            color: '#ff3333',
-            weight: 3,
-            fillColor: '#ff3333',
-            fillOpacity: 0.25
-        },
-
-        pointToLayer: function(feature, latlng) {
-
-            return L.circleMarker(latlng, {
-                radius: 5,
-                color: '#ff3333',
-                fillColor: '#ff3333',
-                fillOpacity: 1,
-                interactive: false
-            });
-        }
-
-    }).addTo(map);
-
-    allLayers.push(otherFeatures);
-
-
-    // --------------------------------------
-    // ZOOM UPDATES
-    // --------------------------------------
-
-map.on('zoomend', function() {
-    updateTreeVisibility();
-});
-
-
-    // --------------------------------------
-    // FIT MAP TO DATA
-    // --------------------------------------
-
-    const bounds = L.geoJSON(data).getBounds();
-
-    if (bounds.isValid()) {
-
-        map.fitBounds(bounds, {
-            padding: [30, 30],
-            maxZoom: 16
-        });
-    }
-
-})
-
-.catch(error => {
-
+function showError(error) {
     console.error(error);
 
     const notice = document.createElement('div');
-
     notice.className = 'map-error';
-
     notice.textContent = error.message;
-
     document.body.appendChild(notice);
-});
+}
+
+fetch('data/overlay.geojson')
+    .then(response => {
+        if (!response.ok) {
+            throw new Error('Could not load GeoJSON: HTTP ' + response.status);
+        }
+
+        return response.json();
+    })
+    .then(data => {
+        // Set the view first so layers start at the right zoom
+        const bounds = L.geoJSON(data).getBounds();
+
+        if (bounds.isValid()) {
+            map.fitBounds(bounds, {
+                padding: [30, 30],
+                maxZoom: 16,
+                animate: false
+            });
+        }
+
+        const layers = buildLayers(data);
+
+        updateForZoom(layers);
+        map.on('zoomend', () => updateForZoom(layers));
+    })
+    .catch(showError);
 
 </script>
 </body>

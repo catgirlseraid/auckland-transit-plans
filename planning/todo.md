@@ -1,1 +1,1 @@
-render buildings over platform
+render water, make it render at all zoom levels like construction

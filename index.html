@@ -60,6 +60,7 @@ const ROAD_WIDTH = 9;         // roads only show when zoomed right in
 const BUILDING_MIN_ZOOM = 13;
 const OUTLINE_MIN_ZOOM = 15;  // building outlines
 const ICON_MIN_ZOOM = 17;     // elevators and parking spaces
+const TREE_MIN_ZOOM = 16;
 
 const RAIL_TYPES = ['rail', 'light_rail'];
 const ROAD_TYPES = ['unclassified', 'bus_guideway', 'busway'];
@@ -96,14 +97,15 @@ const paneNames = [
     'grass',
     'woodland',
     'woodlandTexture',
-    'buildings',
     'platforms',
+    'buildings',
     'tunnels',
     'railTunnels',
     'ways',
     'rail',
     'bridges',
     'railBridges',
+    'trees',
     'points'
 ];
 
@@ -168,6 +170,9 @@ const isBuilding = f => isArea(f) && hasFlag(f, 'building');
 const isElevator = f => tagsOf(f).highway === 'elevator';
 const isParkingSpace = f => tagsOf(f).amenity === 'parking_space';
 
+const isTree = f => tagsOf(f).natural === 'tree' && f.geometry?.type === 'Point';
+const isTreeRow = f => tagsOf(f).natural === 'tree_row' && isLine(f);
+
 // Rail and light rail are shown at every zoom level
 function isRail(feature) {
     return isLine(feature) && RAIL_TYPES.includes(tagsOf(feature).railway);
@@ -211,7 +216,7 @@ function getWayStyle(feature) {
     if (t.railway === 'rail') {
         typeStyle = { color: '#666666', weight: getRailWidth() };
     } else if (t.railway === 'light_rail') {
-        typeStyle = { color: '#666666', weight: 2 };
+        typeStyle = { color: '#666666', weight: 4 };
     } else if (t.railway === 'tram') {
         typeStyle = { color: '#6e6e6e', weight: 1.5 };
     } else {
@@ -255,6 +260,20 @@ function getBuildingStyle(feature) {
         fillColor: major ? '#c4b6ab' : '#d9d0c9',
         fillOpacity: 1
     };
+}
+
+// Tree size in pixels at each zoom, same green as woodland
+const TREE_SIZES = { 16: 2.5, 17: 5, 18: 10, 19: 15 };
+
+function getTreeSize() {
+    return TREE_SIZES[Math.min(Math.floor(map.getZoom()), 19)] || 2.5;
+}
+
+function getTreeStyle(feature) {
+    return isTreeRow(feature)
+        ? { color: '#add19e', weight: getTreeSize(), opacity: 1,
+            lineCap: 'round', lineJoin: 'round', fill: false }
+        : { stroke: false, fillColor: '#add19e', fillOpacity: 1 };
 }
 
 const SLEEPER_STYLE = {
@@ -387,6 +406,7 @@ function buildLayers(data) {
         // Anything not handled above (shown in red)
         layer('points',
             f => !isBuilding(f) && !isElevator(f) && !isParkingSpace(f) &&
+                !isTree(f) && !isTreeRow(f) &&
                 (isArea(f)
                     ? !(isConstruction(f) || isBrownfield(f) || isGrass(f) ||
                         isWood(f) || isPlatform(f))
@@ -413,8 +433,10 @@ function buildLayers(data) {
         createIconLayer(data, isElevator, elevatorIcon)
     ]);
 
+    const trees = layer('trees', f => isTree(f) || isTreeRow(f), getTreeStyle);
+
     return {
-        rail, railBridgeCasing, sleepers, detail, treeTexture,
+        trees, rail, railBridgeCasing, sleepers, detail, treeTexture,
         buildings, icons
     };
 }
@@ -478,6 +500,12 @@ function updateForZoom(layers) {
     layers.buildings.setStyle(getBuildingStyle);
     setVisible(layers.buildings, zoom >= BUILDING_MIN_ZOOM);
     setVisible(layers.icons, zoom >= ICON_MIN_ZOOM);
+
+    layers.trees.setStyle(getTreeStyle);
+    layers.trees.eachLayer(tree => {
+        if (tree.setRadius) tree.setRadius(getTreeSize() / 2);
+    });
+    setVisible(layers.trees, zoom >= TREE_MIN_ZOOM);
 }
 
 

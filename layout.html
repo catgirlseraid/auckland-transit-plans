@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Custom Geographic Map</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+html, body { margin: 0; }
+
+/* title bar + map leave 70px for the writeup title */
+.top { display: flex; flex-direction: column; height: calc(100vh - 70px); }
+
+.bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+}
+.bar h1, .bar h2 { margin: 0; }
+
+.map-area { position: relative; flex: 1; min-height: 0; }
+#map { height: 100%; }
+
+/* wide: key sits over the right side of the map */
+#key {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1000;
+    box-sizing: border-box;
+    width: 250px;
+    overflow: auto;
+    padding: 8px;
+    background: white;
+}
+#key[hidden] { display: none; }
+.map-area.key-open .leaflet-right { right: 250px; }
+
+.writeup { min-height: 60vh; padding: 8px; }
+/* A-series paper, landscape (portrait is 210 / 297) */
+.pdf iframe {
+    display: block;
+    width: 100%;
+    aspect-ratio: 210 / 297;
+    border: 0;
+    pointer-events: none; /* locked until clicked */
+}
+.pdf.active iframe { pointer-events: auto; }
+footer { padding: 8px; }
+
+/* narrower than 8:9: key goes below the map */
+@media (max-aspect-ratio: 8/9) {
+    .top { height: auto; }
+    .map-area { flex: none; }
+    #map { height: calc(100vh - 123px); } /* title bar + writeup title */
+    #key { position: static; width: auto; }
+    .map-area.key-open .leaflet-right { right: 0; }
+
+    /* square header buttons with no text */
+    nav button { width: 32px; height: 32px; padding: 0; font-size: 0; }
+}
+
+/* full screen: key stays over the map */
+.map-area:fullscreen #map { height: 100%; }
+.map-area:fullscreen #key { position: absolute; width: 250px; }
+.map-area.key-open:fullscreen .leaflet-right { right: 250px; }
+
+.woodland-texture {
+    fill: url(#woodland-tree-pattern) !important;
+    fill-opacity: 0.4 !important;
+    stroke: none !important;
+    pointer-events: none;
+}
+
+.elevator-icon svg {
+    display: block;
+}
+
+.map-error {
+    position: absolute;
+    z-index: 1000;
+    top: 12px;
+    left: 55px;
+    max-width: 320px;
+    padding: 10px;
+    background: white;
+    color: #8b2020;
+    border-radius: 5px;
+    font: 14px Arial, sans-serif;
+    box-shadow: 0 1px 6px #777;
+}
+</style>
+</head>
+
+<body>
+
+<div class="top">
+    <header class="bar">
+        <h1>Title</h1>
+        <nav>
+            <button id="key-button" title="Key">Routes</button>
+            <button title="Main-Line">Main Line</button>
+            <button title="Depots">Depots</button>
+            <button title="Urban Design">Urban Design</button>
+            <!-- //todo add alt/hover text for buttons -->
+        </nav>
+    </header>
+
+    <div class="map-area">
+        <div id="map"></div>
+        <aside id="key" hidden>
+            <h2>Key</h2>
+        </aside>
+    </div>
+</div>
+
+<main class="writeup">
+    <h2>Writeup title</h2>
+    <p>Writeup goes here.</p>
+</main>
+
+<div class="bar">
+    <h2>Title</h2>
+</div>
+<div class="pdf">
+    <iframe src="data/map.pdf" title="PDF map"></iframe>
+</div>
+
+<footer>Footer</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+
+// ==========================================
+// SETTINGS
+// ==========================================
+
+const DETAIL_MIN_ZOOM = 16;   // roads, paths, steps, trams, platforms, etc.
+const SLEEPER_MIN_ZOOM = 15;
+const TEXTURE_MIN_ZOOM = 13;
+const ROAD_WIDTH = 9;         // roads only show when zoomed right in
+const BUILDING_MIN_ZOOM = 13;
+const OUTLINE_MIN_ZOOM = 15;  // building outlines
+const ICON_MIN_ZOOM = 17;     // elevators and parking spaces
+const TREE_MIN_ZOOM = 16;
+
+const RAIL_TYPES = ['rail', 'light_rail'];
+const ROAD_TYPES = ['unclassified', 'bus_guideway', 'busway'];
+const WAY_TYPES = [
+    ...ROAD_TYPES,
+    'footway',
+    'cycleway',
+    'path',
+    'pedestrian',
+    'steps'
+];
+const GRASS_TYPES = ['grass', 'meadow', 'village_green'];
+
+
+// ==========================================
+// MAP
+// ==========================================
+
+const map = L.map('map', { preferCanvas: true })
+    .setView([-36.8485, 174.7633], 12);
+
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors',
+    maxZoom: 19
+}).addTo(map);
+
+
+// ==========================================
+// SCROLL LOCK (until clicked)
+// ==========================================
+
+// Map: wheel zoom only after a click
+map.scrollWheelZoom.disable();
+map.on('click', () => map.scrollWheelZoom.enable());
+map.getContainer().addEventListener('mouseleave',
+    () => map.scrollWheelZoom.disable());
+
+// PDF: same idea
+const pdf = document.querySelector('.pdf');
+pdf.addEventListener('click', () => pdf.classList.add('active'));
+pdf.addEventListener('mouseleave', () => pdf.classList.remove('active'));
+
+
+// ==========================================
+// KEY AND FULL SCREEN BUTTONS
+// ==========================================
+
+const key = document.getElementById('key');
+
+document.getElementById('key-button').onclick = () => {
+    key.hidden = !key.hidden;
+    key.parentElement.classList.toggle('key-open', !key.hidden);
+
+    // On narrow screens the key is below the map, so scroll to it
+    if (!key.hidden) {
+        key.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+};
+
+const fullscreen = L.control({ position: 'bottomright' });
+
+fullscreen.onAdd = () => {
+    const bar = L.DomUtil.create('div', 'leaflet-bar');
+    const button = L.DomUtil.create('a', '', bar);
+
+    button.href = '#';
+    button.title = 'Toggle full screen';
+    button.textContent = '⛶';
+
+    L.DomEvent.on(button, 'click', event => {
+        L.DomEvent.stop(event);
+
+        if (document.fullscreenElement) {
+            document.exitFullscreen();
+        } else {
+            map.getContainer().parentElement.requestFullscreen();
+        }
+    });
+
+    return bar;
+};
+
+fullscreen.addTo(map);
+
+// Added after full screen, so it stacks above it
+const keyControl = L.control({ position: 'bottomright' });
+
+keyControl.onAdd = () => {
+    const bar = L.DomUtil.create('div', 'leaflet-bar');
+    const button = L.DomUtil.create('a', '', bar);
+
+    button.href = '#';
+    button.title = 'Show or hide key';
+    button.textContent = 'ⓘ';
+
+    L.DomEvent.on(button, 'click', event => {
+        L.DomEvent.stop(event);
+        document.getElementById('key-button').click();
+    });
+
+    return bar;
+};
+
+keyControl.addTo(map);
+
+
+// ==========================================
+// RENDERING PANES (listed bottom to top)
+// ==========================================
+
+const paneNames = [
+    'construction',
+    'grass',
+    'woodland',
+    'woodlandTexture',
+    'water',
+    'platforms',
+    'buildings',
+    'tunnels',
+    'railTunnels',
+    'ways',
+    'rail',
+    'bridges',
+    'railBridges',
+    'trees',
+    'points'
+];
+
+const renderers = {};
+
+paneNames.forEach((name, index) => {
+    const pane = map.createPane(name);
+    pane.style.zIndex = 401 + index;
+    pane.style.pointerEvents = 'none';
+
+    // The tree pattern needs SVG; everything else uses canvas
+    const createRenderer = name === 'woodlandTexture' ? L.svg : L.canvas;
+    renderers[name] = createRenderer({ pane: name, padding: 0.5 });
+});
+
+
+// ==========================================
+// FEATURE TESTS
+// ==========================================
+
+function tagsOf(feature) {
+    const properties = feature.properties || {};
+    return properties.tags || properties;
+}
+
+function isArea(feature) {
+    return ['Polygon', 'MultiPolygon'].includes(feature.geometry?.type);
+}
+
+function isLine(feature) {
+    return ['LineString', 'MultiLineString'].includes(feature.geometry?.type);
+}
+
+function hasFlag(feature, key) {
+    const value = tagsOf(feature)[key];
+    return Boolean(value) && value !== 'no' && value !== 'false';
+}
+
+const isBridge = feature => hasFlag(feature, 'bridge');
+const isTunnel = feature => hasFlag(feature, 'tunnel');
+const isGround = feature => !isBridge(feature) && !isTunnel(feature);
+
+const isConstruction = f => tagsOf(f).landuse === 'construction';
+const isBrownfield = f => tagsOf(f).landuse === 'brownfield';
+
+function isWood(feature) {
+    const t = tagsOf(feature);
+    return t.natural === 'wood' || t.landuse === 'forest';
+}
+
+function isGrass(feature) {
+    const t = tagsOf(feature);
+    return GRASS_TYPES.includes(t.landuse) || t.natural === 'grassland';
+}
+
+function isPlatform(feature) {
+    const t = tagsOf(feature);
+    return t.public_transport === 'platform' || t.railway === 'platform';
+}
+
+const isBuilding = f => isArea(f) && hasFlag(f, 'building');
+const isElevator = f => tagsOf(f).highway === 'elevator';
+const isParkingSpace = f => tagsOf(f).amenity === 'parking_space';
+
+const isTree = f => tagsOf(f).natural === 'tree' && f.geometry?.type === 'Point';
+const isTreeRow = f => tagsOf(f).natural === 'tree_row' && isLine(f);
+
+const WATERWAY_WIDTHS = { river: 4, canal: 3, stream: 1.5, drain: 1 };
+
+function isWaterArea(feature) {
+    const t = tagsOf(feature);
+    return isArea(feature) && !isBuilding(feature) &&
+        (t.natural === 'water' || t.waterway === 'riverbank' ||
+         t.waterway === 'dock' ||
+         ['reservoir', 'basin'].includes(t.landuse));
+}
+
+const isWaterway = f => isLine(f) && tagsOf(f).waterway in WATERWAY_WIDTHS;
+
+// Rail and light rail are shown at every zoom level
+function isRail(feature) {
+    return isLine(feature) && RAIL_TYPES.includes(tagsOf(feature).railway);
+}
+
+// Every other transport line is "detail"
+function isOtherWay(feature) {
+    const t = tagsOf(feature);
+    return isLine(feature) && !isRail(feature) &&
+        (t.railway === 'tram' || WAY_TYPES.includes(t.highway));
+}
+
+
+// ==========================================
+// STYLES
+// ==========================================
+
+function getRailWidth() {
+    const zoom = map.getZoom();
+
+    if (zoom >= 15) return 5;
+    if (zoom >= 13) return 2.5;
+    return 1.5;
+}
+
+const WAY_STYLES = {
+    bus_guideway: { color: '#6699ff', weight: ROAD_WIDTH },
+    busway:       { color: '#6699ff', weight: ROAD_WIDTH },
+    footway:      { color: 'salmon', weight: 2.5 },
+    cycleway:     { color: 'blue', weight: 2.5 },
+    path:         { color: '#999999', weight: 2 },
+    pedestrian:   { color: '#dddde8', weight: 5 },
+    unclassified: { color: '#ffffff', weight: ROAD_WIDTH },
+    steps:        { color: 'salmon', weight: 3, dashArray: '2, 3', lineCap: 'butt' }
+};
+
+function getWayStyle(feature) {
+    const t = tagsOf(feature);
+    let typeStyle;
+
+    if (t.railway === 'rail') {
+        typeStyle = { color: '#666666', weight: getRailWidth() };
+    } else if (t.railway === 'light_rail') {
+        typeStyle = { color: '#666666', weight: 4 };
+    } else if (t.railway === 'tram') {
+        typeStyle = { color: '#6e6e6e', weight: 1.5 };
+    } else {
+        typeStyle = WAY_STYLES[t.highway];
+    }
+
+    const style = {
+        color: '#888888',
+        weight: 2,
+        opacity: 1,
+        lineCap: 'round',
+        lineJoin: 'round',
+        ...typeStyle
+    };
+
+    if (isTunnel(feature)) {
+        style.opacity = 0.75;
+        style.dashArray = '6, 4';
+    }
+
+    return style;
+}
+
+function getBridgeCasingStyle(feature) {
+    return {
+        color: '#333333',
+        weight: getWayStyle(feature).weight + 2,
+        opacity: 1
+    };
+}
+
+// Same colours as the standard OpenStreetMap style
+function getBuildingStyle(feature) {
+    const t = tagsOf(feature);
+    const major = t.amenity === 'place_of_worship' || t.aeroway === 'terminal';
+
+    return {
+        stroke: map.getZoom() >= OUTLINE_MIN_ZOOM,
+        color: major ? '#a8998c' : '#c4b9af',
+        weight: 1,
+        fillColor: major ? '#c4b6ab' : '#d9d0c9',
+        fillOpacity: 1
+    };
+}
+
+// Tree size in pixels at each zoom, same green as woodland
+const TREE_SIZES = { 16: 2.5, 17: 5, 18: 10, 19: 15 };
+
+function getTreeSize() {
+    return TREE_SIZES[Math.min(Math.floor(map.getZoom()), 19)] || 2.5;
+}
+
+function getTreeStyle(feature) {
+    return isTreeRow(feature)
+        ? { color: '#add19e', weight: getTreeSize(), opacity: 1,
+            lineCap: 'round', lineJoin: 'round', fill: false }
+        : { stroke: false, fillColor: '#add19e', fillOpacity: 1 };
+}
+
+const SLEEPER_STYLE = {
+    color: '#ffffff',
+    weight: 2,
+    opacity: 1,
+    dashArray: '3, 12'
+};
+
+
+// ==========================================
+// ICONS
+// ==========================================
+
+const elevatorIcon = L.divIcon({
+    className: 'elevator-icon',
+    iconSize: [18, 18],
+    html: `<svg width="18" height="18" viewBox="0 0 18 18">
+        <rect width="18" height="18" rx="3" fill="#0092da"/>
+        <path d="M5 7l4-4 4 4zM5 11l4 4 4-4z" fill="white"/>
+    </svg>`
+});
+
+// One icon at the centre of each matching point or shape
+function createIconLayer(data, test, icon) {
+    return L.layerGroup(data.features.filter(test).map(feature =>
+        L.marker(L.geoJSON(feature).getBounds().getCenter(), {
+            icon,
+            pane: 'points',
+            interactive: false
+        })
+    ));
+}
+
+
+// ==========================================
+// LAYERS
+// ==========================================
+
+function createLayer(data, pane, filter, style) {
+    return L.geoJSON(data, {
+        pane,
+        renderer: renderers[pane],
+        filter,
+        style,
+        interactive: false,
+        pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
+            pane,
+            renderer: renderers[pane],
+            radius: 5,
+            fillOpacity: 1,
+            interactive: false
+        })
+    });
+}
+
+function setVisible(layer, visible) {
+    if (visible) {
+        layer.addTo(map);
+    } else {
+        layer.remove();
+    }
+}
+
+function buildLayers(data) {
+
+    const layer = (pane, filter, style) =>
+        createLayer(data, pane, filter, style);
+
+    const area = (pane, test, style) =>
+        layer(pane, f => isArea(f) && test(f), style);
+
+    const fill = color => ({ stroke: false, fillColor: color, fillOpacity: 1 });
+
+    // Background: always visible
+    area('construction', isConstruction, fill('#f1efe9')).addTo(map);
+    area('construction', isBrownfield, fill('#c7c7b4')).addTo(map);
+    area('grass', isGrass, fill('#cdebb0')).addTo(map);
+    area('woodland', isWood, fill('#add19e')).addTo(map);
+
+    // Water: always visible. Underground waterways are not drawn.
+    area('water', isWaterArea, fill('#aad3df')).addTo(map);
+    layer('water', f => isWaterway(f) && !isTunnel(f), f => ({
+        color: '#aad3df',
+        weight: WATERWAY_WIDTHS[tagsOf(f).waterway],
+        opacity: 1
+    })).addTo(map);
+
+    // Rail and light rail: always visible
+    const rail = [
+        layer('railTunnels', f => isRail(f) && isTunnel(f), getWayStyle),
+        layer('rail', f => isRail(f) && !isBridge(f) && !isTunnel(f), getWayStyle),
+        layer('railBridges', f => isRail(f) && isBridge(f), getWayStyle)
+    ];
+    const railBridgeCasing =
+        layer('railBridges', f => isRail(f) && isBridge(f), getBridgeCasingStyle);
+
+    // Casing is added first so it sits underneath the bridge surface
+    railBridgeCasing.addTo(map);
+    rail.forEach(l => l.addTo(map));
+
+    const sleepers = [
+        layer('rail',
+            f => isRail(f) && tagsOf(f).railway === 'rail' && isGround(f),
+            SLEEPER_STYLE),
+        layer('railBridges',
+            f => isRail(f) && tagsOf(f).railway === 'rail' && isBridge(f),
+            SLEEPER_STYLE)
+    ];
+
+    // Detail: only from DETAIL_MIN_ZOOM. Order here is the drawing order.
+    const detail = L.layerGroup([
+        area('platforms', isPlatform, {
+            color: '#bbbbbb',
+            weight: 1,
+            fillColor: '#dddddd',
+            fillOpacity: 1
+        }),
+
+        layer('tunnels', f => isOtherWay(f) && isTunnel(f), getWayStyle),
+
+        // Road and busway casing
+        layer('ways',
+            f => isOtherWay(f) && isGround(f) &&
+                 ROAD_TYPES.includes(tagsOf(f).highway),
+            { color: '#bbbbbb', weight: ROAD_WIDTH + 2, opacity: 1 }),
+
+        // Grey base under steps
+        layer('ways',
+            f => isOtherWay(f) && isGround(f) && tagsOf(f).highway === 'steps',
+            { color: '#bbbbbb', weight: 3, opacity: 1 }),
+
+        layer('ways', f => isOtherWay(f) && isGround(f), getWayStyle),
+
+        layer('bridges', f => isOtherWay(f) && isBridge(f), getBridgeCasingStyle),
+        layer('bridges', f => isOtherWay(f) && isBridge(f), getWayStyle),
+
+        // Anything not handled above (shown in red)
+        layer('points',
+            f => !isBuilding(f) && !isElevator(f) && !isParkingSpace(f) &&
+                !isTree(f) && !isTreeRow(f) &&
+                !isWaterArea(f) && !isWaterway(f) &&
+                (isArea(f)
+                    ? !(isConstruction(f) || isBrownfield(f) || isGrass(f) ||
+                        isWood(f) || isPlatform(f))
+                    : !isRail(f) && !isOtherWay(f)),
+            {
+                color: '#ff3333',
+                weight: 3,
+                fillColor: '#ff3333',
+                fillOpacity: 0.25
+            })
+    ]);
+
+    const treeTexture = area('woodlandTexture', isWood, {
+        className: 'woodland-texture'
+    });
+
+    const buildings = area('buildings', isBuilding, getBuildingStyle);
+
+    const icons = L.layerGroup([
+        // Outline follows the shape of each space
+        layer('points', f => isParkingSpace(f) && (isArea(f) || isLine(f)),
+            { color: '#f7ea8e', weight: 2, opacity: 1, fill: false }),
+
+        createIconLayer(data, isElevator, elevatorIcon)
+    ]);
+
+    const trees = layer('trees', f => isTree(f) || isTreeRow(f), getTreeStyle);
+
+    return {
+        trees, rail, railBridgeCasing, sleepers, detail, treeTexture,
+        buildings, icons
+    };
+}
+
+
+// ==========================================
+// WOODLAND SVG PATTERN
+// ==========================================
+
+function installTreePattern() {
+    const svg = renderers.woodlandTexture._container;
+
+    if (!svg || svg.querySelector('#woodland-tree-pattern')) return;
+
+    const createSvg = (tag, attributes) => {
+        const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+
+        Object.entries(attributes).forEach(([key, value]) =>
+            element.setAttribute(key, value));
+
+        return element;
+    };
+
+    const defs = createSvg('defs', {});
+    const pattern = createSvg('pattern', {
+        id: 'woodland-tree-pattern',
+        patternUnits: 'userSpaceOnUse',
+        width: 256,
+        height: 256
+    });
+
+    pattern.appendChild(createSvg('image', {
+        href: 'symbols/leaftype_unknown.svg',
+        width: 256,
+        height: 256
+    }));
+
+    defs.appendChild(pattern);
+    svg.insertBefore(defs, svg.firstChild);
+}
+
+
+// ==========================================
+// ZOOM UPDATES
+// ==========================================
+
+function updateForZoom(layers) {
+    const zoom = map.getZoom();
+
+    layers.rail.forEach(layer => layer.setStyle(getWayStyle));
+    layers.railBridgeCasing.setStyle(getBridgeCasingStyle);
+
+    layers.sleepers.forEach(layer =>
+        setVisible(layer, zoom >= SLEEPER_MIN_ZOOM));
+
+    setVisible(layers.detail, zoom >= DETAIL_MIN_ZOOM);
+
+    setVisible(layers.treeTexture, zoom >= TEXTURE_MIN_ZOOM);
+    installTreePattern();
+
+    layers.buildings.setStyle(getBuildingStyle);
+    setVisible(layers.buildings, zoom >= BUILDING_MIN_ZOOM);
+    setVisible(layers.icons, zoom >= ICON_MIN_ZOOM);
+
+    layers.trees.setStyle(getTreeStyle);
+    layers.trees.eachLayer(tree => {
+        if (tree.setRadius) tree.setRadius(getTreeSize() / 2);
+    });
+    setVisible(layers.trees, zoom >= TREE_MIN_ZOOM);
+}
+
+
+// ==========================================
+// LOAD GEOJSON
+// ==========================================
+
+function showError(error) {
+    console.error(error);
+
+    const notice = document.createElement('div');
+    notice.className = 'map-error';
+    notice.textContent = error.message;
+    document.body.appendChild(notice);
+}
+
+fetch('data/overlay.geojson')
+    .then(response => {
+        if (!response.ok) {
+            throw new Error('Could not load GeoJSON: HTTP ' + response.status);
+        }
+
+        return response.json();
+    })
+    .then(data => {
+        // Set the view first so layers start at the right zoom
+        const bounds = L.geoJSON(data).getBounds();
+
+        if (bounds.isValid()) {
+            map.fitBounds(bounds, {
+                padding: [30, 30],
+                maxZoom: 16,
+                animate: false
+            });
+        }
+
+        const layers = buildLayers(data);
+
+        updateForZoom(layers);
+        map.on('zoomend', () => updateForZoom(layers));
+    })
+    .catch(showError);
+
+</script>
+</body>
+</html>

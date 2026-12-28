@@ -97,6 +97,7 @@ const paneNames = [
     'grass',
     'woodland',
     'woodlandTexture',
+    'water',
     'platforms',
     'buildings',
     'tunnels',
@@ -165,6 +166,8 @@ function isPlatform(feature) {
     const t = tagsOf(feature);
     return t.public_transport === 'platform' || t.railway === 'platform';
 }
+const isHedge = f => tagsOf(f).barrier === 'hedge' &&
+    (isLine(f) || isArea(f));
 
 const isBuilding = f => isArea(f) && hasFlag(f, 'building');
 const isElevator = f => tagsOf(f).highway === 'elevator';
@@ -172,6 +175,18 @@ const isParkingSpace = f => tagsOf(f).amenity === 'parking_space';
 
 const isTree = f => tagsOf(f).natural === 'tree' && f.geometry?.type === 'Point';
 const isTreeRow = f => tagsOf(f).natural === 'tree_row' && isLine(f);
+
+const WATERWAY_WIDTHS = { river: 4, canal: 3, stream: 1.5, drain: 1 };
+
+function isWaterArea(feature) {
+    const t = tagsOf(feature);
+    return isArea(feature) && !isBuilding(feature) &&
+        (t.natural === 'water' || t.waterway === 'riverbank' ||
+         t.waterway === 'dock' ||
+         ['reservoir', 'basin'].includes(t.landuse));
+}
+
+const isWaterway = f => isLine(f) && tagsOf(f).waterway in WATERWAY_WIDTHS;
 
 // Rail and light rail are shown at every zoom level
 function isRail(feature) {
@@ -354,6 +369,14 @@ function buildLayers(data) {
     area('grass', isGrass, fill('#cdebb0')).addTo(map);
     area('woodland', isWood, fill('#add19e')).addTo(map);
 
+    // Water: always visible. Underground waterways are not drawn.
+    area('water', isWaterArea, fill('#aad3df')).addTo(map);
+    layer('water', f => isWaterway(f) && !isTunnel(f), f => ({
+        color: '#aad3df',
+        weight: WATERWAY_WIDTHS[tagsOf(f).waterway],
+        opacity: 1
+    })).addTo(map);
+
     // Rail and light rail: always visible
     const rail = [
         layer('railTunnels', f => isRail(f) && isTunnel(f), getWayStyle),
@@ -403,10 +426,15 @@ function buildLayers(data) {
         layer('bridges', f => isOtherWay(f) && isBridge(f), getBridgeCasingStyle),
         layer('bridges', f => isOtherWay(f) && isBridge(f), getWayStyle),
 
+        layer('trees', isHedge, f => isArea(f)
+    ? { stroke: false, fillColor: '#add19e', fillOpacity: 1 }
+    : { color: '#add19e', weight: 4, opacity: 1, lineCap: 'round' }),
+
         // Anything not handled above (shown in red)
         layer('points',
-            f => !isBuilding(f) && !isElevator(f) && !isParkingSpace(f) &&
+            f => !isBuilding(f) && !isHedge(f) && !isElevator(f) && !isParkingSpace(f) &&
                 !isTree(f) && !isTreeRow(f) &&
+                !isWaterArea(f) && !isWaterway(f) &&
                 (isArea(f)
                     ? !(isConstruction(f) || isBrownfield(f) || isGrass(f) ||
                         isWood(f) || isPlatform(f))

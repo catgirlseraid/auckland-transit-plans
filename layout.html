@@ -104,11 +104,11 @@ footer { padding: 8px; }
     <header class="bar">
         <h1>Title</h1>
         <nav>
-            <button id="key-button" title="Key">Routes</button>
-            <button title="Main-Line">Main Line</button>
-            <button title="Depots">Depots</button>
-            <button title="Urban Design">Urban Design</button>
-            <!-- //todo add alt/hover text for buttons -->
+            <button id="routes-button" title="Show or hide routes"
+                aria-label="Show or hide routes" aria-pressed="false">Routes</button>
+            <button title="Main line" aria-label="Main line">Main Line</button>
+            <button title="Depots" aria-label="Depots">Depots</button>
+            <button title="Urban design" aria-label="Urban design">Urban Design</button>
         </nav>
     </header>
 
@@ -199,7 +199,7 @@ pdf.addEventListener('mouseleave', () => pdf.classList.remove('active'));
 
 const key = document.getElementById('key');
 
-document.getElementById('key-button').onclick = () => {
+function toggleKey() {
     key.hidden = !key.hidden;
     key.parentElement.classList.toggle('key-open', !key.hidden);
 
@@ -207,7 +207,7 @@ document.getElementById('key-button').onclick = () => {
     if (!key.hidden) {
         key.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-};
+}
 
 const fullscreen = L.control({ position: 'bottomright' });
 
@@ -247,7 +247,7 @@ keyControl.onAdd = () => {
 
     L.DomEvent.on(button, 'click', event => {
         L.DomEvent.stop(event);
-        document.getElementById('key-button').click();
+        toggleKey();
     });
 
     return bar;
@@ -697,6 +697,45 @@ function updateForZoom(layers) {
     });
     setVisible(layers.trees, zoom >= TREE_MIN_ZOOM);
 }
+
+
+// ==========================================
+// ROUTES (shown by the Routes button)
+// ==========================================
+
+const routePane = map.createPane('routes');
+routePane.style.zIndex = 450; // above the other overlay panes
+routePane.style.pointerEvents = 'none';
+
+const routesButton = document.getElementById('routes-button');
+let routes;
+
+routesButton.disabled = true; // until the routes have loaded
+
+fetch('data/routes.geojson')
+    .then(response => {
+        if (!response.ok) {
+            throw new Error('Could not load routes: HTTP ' + response.status);
+        }
+
+        return response.json();
+    })
+    .then(data => {
+        routes = L.geoJSON(data, {
+            pane: 'routes',
+            interactive: false,
+            style: f => ({ color: f.properties.colour, weight: 5 })
+        });
+        routesButton.disabled = false;
+    })
+    .catch(showError);
+
+routesButton.onclick = () => {
+    const show = !map.hasLayer(routes);
+
+    setVisible(routes, show);
+    routesButton.setAttribute('aria-pressed', show);
+};
 
 
 // ==========================================

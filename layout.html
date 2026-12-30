@@ -78,6 +78,12 @@ footer { padding: 8px; }
     pointer-events: none;
 }
 
+.place h3 {
+    margin: 0;
+    padding-bottom: 8px;
+    border-bottom: 2px solid black;
+}
+
 .elevator-icon svg {
     display: block;
 }
@@ -334,6 +340,9 @@ function isPlatform(feature) {
     const t = tagsOf(feature);
     return t.public_transport === 'platform' || t.railway === 'platform';
 }
+
+const isHedge = f => tagsOf(f).barrier === 'hedge' &&
+    (isLine(f) || isArea(f));
 
 const isBuilding = f => isArea(f) && hasFlag(f, 'building');
 const isElevator = f => tagsOf(f).highway === 'elevator';
@@ -592,9 +601,13 @@ function buildLayers(data) {
         layer('bridges', f => isOtherWay(f) && isBridge(f), getBridgeCasingStyle),
         layer('bridges', f => isOtherWay(f) && isBridge(f), getWayStyle),
 
+        layer('trees', isHedge, f => isArea(f)
+            ? { stroke: false, fillColor: '#add19e', fillOpacity: 1 }
+            : { color: '#add19e', weight: 4, opacity: 1, lineCap: 'round' }),
+
         // Anything not handled above (shown in red)
         layer('points',
-            f => !isBuilding(f) && !isElevator(f) && !isParkingSpace(f) &&
+            f => !isHedge(f) && !isBuilding(f) && !isElevator(f) && !isParkingSpace(f) &&
                 !isTree(f) && !isTreeRow(f) &&
                 !isWaterArea(f) && !isWaterway(f) &&
                 (isArea(f)
@@ -736,6 +749,38 @@ routesButton.onclick = () => {
     setVisible(routes, show);
     routesButton.setAttribute('aria-pressed', show);
 };
+
+
+// ==========================================
+// PLACE MARKERS
+// ==========================================
+
+fetch('data/places.geojson')
+    .then(response => {
+        if (!response.ok) {
+            throw new Error('Could not load places: HTTP ' + response.status);
+        }
+
+        return response.json();
+    })
+    .then(data => {
+        L.geoJSON(data, {
+            onEachFeature: (feature, marker) => {
+                const { title, description } = feature.properties;
+                const box = document.createElement('div');
+                box.className = 'place';
+                box.appendChild(document.createElement('h3')).textContent = title;
+                box.appendChild(document.createElement('p')).textContent = description;
+
+                marker.bindTooltip(title, { direction: 'top', offset: [-15, -15] });
+                marker.bindPopup(box, { minWidth: 220, maxHeight: 300 });
+
+                // Hide the hover title while the popup is open
+                marker.on('popupopen', () => marker.closeTooltip());
+            }
+        }).addTo(map);
+    })
+    .catch(showError);
 
 
 // ==========================================

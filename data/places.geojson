@@ -1,0 +1,20 @@
+{
+    "type": "FeatureCollection",
+    "generator": "JOSM",
+    "features": [
+        {
+            "type": "Feature",
+            "properties": {
+                "title": "Airport Freight Depot",
+                "description": "Frieght Depot for the industrial area by the airport - direct connection to NIMT"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    174.79642865896,
+                    -36.99269865348
+                ]
+            }
+        }
+    ]
+}

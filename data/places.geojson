@@ -5,6 +5,20 @@
         {
             "type": "Feature",
             "properties": {
+                "description": "name",
+                "title": "foamers platform"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    174.78041320771,
+                    -36.84802166849
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
                 "title": "Airport Freight Depot",
                 "description": "Frieght Depot for the industrial area by the airport - direct connection to NIMT"
             },
@@ -13,6 +27,34 @@
                 "coordinates": [
                     174.79642865896,
                     -36.99269865348
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "title": "Uber Pickup Area",
+                "description": "name"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    174.77890714869,
+                    -36.84885875377
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "description": "name",
+                "title": "Opperations Center"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    174.78287279338,
+                    -36.84802381487
                 ]
             }
         }

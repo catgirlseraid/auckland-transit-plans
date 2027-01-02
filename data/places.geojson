@@ -5,28 +5,56 @@
         {
             "type": "Feature",
             "properties": {
-                "description": "name",
-                "title": "foamers platform"
+                "title": "te wai station entrance",
+                "description": "name"
             },
             "geometry": {
                 "type": "Point",
                 "coordinates": [
-                    174.78041320771,
-                    -36.84802166849
+                    174.75950069658,
+                    -36.84973821944
                 ]
             }
         },
         {
             "type": "Feature",
             "properties": {
-                "title": "Airport Freight Depot",
-                "description": "Frieght Depot for the industrial area by the airport - direct connection to NIMT"
+                "title": "Opperations Center",
+                "description": "name"
             },
             "geometry": {
                 "type": "Point",
                 "coordinates": [
-                    174.79642865896,
-                    -36.99269865348
+                    174.78287279338,
+                    -36.84802381487
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "title": "the whole tunnel will need to be dropped a lot, or remade",
+                "description": "name"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    174.78205739915,
+                    -36.86309421759
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "title": "foamers platform",
+                "description": "name"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    174.78041320771,
+                    -36.84802166849
                 ]
             }
         },
@@ -47,14 +75,28 @@
         {
             "type": "Feature",
             "properties": {
-                "description": "name",
-                "title": "Opperations Center"
+                "title": "storage goes here for long distance trains",
+                "description": "name"
             },
             "geometry": {
                 "type": "Point",
                 "coordinates": [
-                    174.78287279338,
-                    -36.84802381487
+                    174.77802335680,
+                    -36.85521385245
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "title": "Airport Freight Depot",
+                "description": "Frieght Depot for the industrial area by the airport - direct connection to NIMT"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    174.79642865896,
+                    -36.99269865348
                 ]
             }
         }
